@@ -106,7 +106,7 @@ def send_telegram_message(birthdays_list, date_str):
         header = '🎉 Сегодня празднуют день рождения: ' + ', '.join(names) + '!'
     msg = f'{header}\n\n{html.escape(greeting)} 🎂'
     with requests.Session() as session:
-        telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': msg, 'parse_mode': 'HTML'})
+        telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': msg, 'parse_mode': 'HTML', 'reply_markup': {'inline_keyboard': [[{'text': '🎁 Открыть праздничный Starr Drop', 'callback_data': 'birthday_drop'}]]}})
         # The greeting must not be repeated if an optional attachment fails.
         mark_as_sent(date_str, used)
         print('✅ Поздравление отправлено')
@@ -123,7 +123,7 @@ def send_telegram_message(birthdays_list, date_str):
         optional('Видео', send_video)
         # Import artwork only after sending the original greeting and video.
         try:
-            from birthday_media import artwork, virtual_drop, drop_art
+            from birthday_media import artwork
         except ImportError:
             print('⚠️ Pillow или модуль оформления недоступны')
             return
@@ -133,18 +133,6 @@ def send_telegram_message(birthdays_list, date_str):
                     telegram(session, token, 'sendPhoto', data={'chat_id': chat_id}, files={'photo': ('meme.png' if meme else 'card.png', image, 'image/png')})
             optional('Персональная открытка', send_art)
             optional('Мем', lambda: send_art(meme=True))
-            def send_drop():
-                rarity, reward = virtual_drop()
-                text = f'⭐ Праздничный Starr Drop для {format_mention(person)}!\n\n{rarity}: {reward}\n\nВиртуальный шуточный подарок, не игровой предмет.'
-                try:
-                    import io
-                    with drop_art(rarity) as art, io.BytesIO() as image:
-                        art.save(image, format='PNG')
-                        image.seek(0)
-                        telegram(session, token, 'sendPhoto', data={'chat_id': chat_id, 'caption': text}, files={'photo': ('starr_drop.png', image, 'image/png')})
-                except FileNotFoundError:
-                    telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': text})
-            optional('Starr Drop', send_drop)
 
 if __name__ == '__main__':
     try:
