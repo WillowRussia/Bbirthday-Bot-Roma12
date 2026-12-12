@@ -329,7 +329,18 @@ export default {async fetch(request,env){
     if(path.startsWith("/mini/")){const response=await miniApi(request,env,path);response.headers.set("Cache-Control","no-store");return response;}
     if(path==="/telegram"&&request.method==="POST"){
       if(!env.WEBHOOK_SECRET||request.headers.get("X-Telegram-Bot-Api-Secret-Token")!==env.WEBHOOK_SECRET)return json({error:"forbidden"},403);
-      const update=await request.json();if(update.message)await handle(env,update.message);
+      const update=await request.json();
+      const m=update.message;
+      if(m&&String(m.chat?.id)===String(env.CHAT_ID)&&m.from&&!m.from.is_bot&&!m.sender_chat&&m.from.username){
+        try {
+          const u=m.from;
+          await env.DB.batch([
+            env.DB.prepare("UPDATE mini_users SET username=NULL WHERE lower(username)=lower(?) AND user_id<>?").bind(u.username,String(u.id)),
+            env.DB.prepare("INSERT INTO mini_users(user_id,username,display_name,last_seen) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,last_seen=excluded.last_seen").bind(String(u.id),u.username,[u.first_name,u.last_name].filter(Boolean).join(" ").slice(0,160),new Date().toISOString())
+          ]);
+        }catch(e){console.error("Calendar identity sync failed",e.name);}
+      }
+      if(m)await handle(env,m);
       const cb=update.callback_query;
       if(cb&&cb.data==="birthday_drop"&&String(cb.message?.chat?.id)===String(env.CHAT_ID)&&!cb.from?.is_bot)await openDrop(env,cb.from,cb.message.chat.id,cb.id);
       return json({ok:true});
