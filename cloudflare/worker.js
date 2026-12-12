@@ -2,6 +2,8 @@
 const BASE = [{"username":"@abdu_kharimov_22","display_name":"Абдухат","day":22,"month":1},{"username":"@Jam_Dj_1904","display_name":"Джамалиддин","day":19,"month":4},{"username":null,"display_name":"Билол","day":6,"month":5},{"username":"@TetovM","display_name":"Максимс","day":7,"month":5},{"username":"@CaS1E","display_name":"Илья","day":4,"month":6},{"username":null,"display_name":"Фирдавс","day":13,"month":6},{"username":"@txriy","display_name":"Амир","day":25,"month":6},{"username":"@murodjonuz","display_name":"Муродджон","day":2,"month":7},{"username":null,"display_name":"Дарий","day":18,"month":7},{"username":"@Dravstvuy","display_name":"Амир","day":29,"month":7},{"username":"@tyrsos","display_name":"Настя","day":20,"month":8},{"username":"@PAS_Top4ik","display_name":"Саид","day":23,"month":8},{"username":"@ace_702","display_name":"Ace 702","day":7,"month":9},{"username":"@Abduaxat01","display_name":"Абдухат","day":19,"month":9},{"username":"@k39dydshol","display_name":null,"day":11,"month":10},{"username":"@libertyndestiny","display_name":"Люба","day":17,"month":11},{"username":"@Arteabuxgaltea","display_name":"Арслан","day":19,"month":11},{"username":"@AbbosM_tg","display_name":"Аббос","day":19,"month":11},{"username":"@Shadow_King16","display_name":"Шухрат","day":20,"month":11},{"username":"@Lukito_11","display_name":"Хожи","day":28,"month":11},{"username":"@mirhojio7","display_name":"Мирходжи","day":6,"month":12},{"username":"@pug357","display_name":"Эрик","day":10,"month":12},{"username":"@Cho_xochish","display_name":"Бахти","day":13,"month":12}];
 const COMMANDS = [
 ["help","Список команд"],["birthdays","Календарь на год"],["calendar","Календарь на месяц"],["next","Ближайшие именинники"],["today","Сегодняшние именинники"],["register","Однократно зарегистрировать свою дату"],["mybirthday","Моя дата"],["stats","Статистика"],["starrdrop","Открыть подарок в день рождения"],["profile","Открыть личный кабинет"],["myid","Узнать свой Telegram ID"]];
+const GROUP_COMMANDS=COMMANDS.filter(([c])=>["help","birthdays","calendar","next","today","starrdrop"].includes(c));
+const PERSONAL_COMMANDS=COMMANDS.filter(([c])=>["help","register","mybirthday","stats","profile","myid"].includes(c));
 const ADMIN_HELP = "🔐 Закрытая панель Roma12\n\n/table — список записей с идентификаторами\n/addbirthday @username ДД.ММ Имя — новая запись\n/addbirthday - ДД.ММ Имя — запись без ника\n/editbirthday @username ДД.ММ Имя — изменить запись (можно использовать ID из /table)\n/deletebirthday @username — удалить запись (или ID)\n/testdrop — проверить случайный подарок\n/bindid ID_строки Telegram_ID — подтвердить привязку\n/stats — статистика\n\nИзменения сохраняются в общей базе D1.";
 const PRIVATE_COMMANDS = ["admin","table","addbirthday","editbirthday","deletebirthday","testdrop","bindid"];
 const DROPS = [
@@ -51,7 +53,8 @@ async function openDrop(env,user,chat,callback){
   catch(e){await env.DB.prepare("UPDATE starr_claims SET delivery=0 WHERE date=? AND person_key=? AND delivery=1").bind(claim.drop.date,claim.drop.person_key).run();if(callback)await tg(env,"answerCallbackQuery",{callback_query_id:callback,text:"Ошибка отправки. Попробуй ещё раз.",show_alert:true});else await reply(env,chat,"Ошибка отправки. Попробуй ещё раз.");return;}
   if(callback)await tg(env,"answerCallbackQuery",{callback_query_id:callback,text:"🎉 Подарок открыт!"});
 }
-const HELP = COMMANDS.map(([c,d])=>"/"+c+" — "+d).join("\n")+"\n\nРегистрация: /register 13.12 Имя\nКалендарь: /calendar 12";
+const HELP = GROUP_COMMANDS.map(([c,d])=>"/"+c+" — "+d).join("\n")+"\n\nКалендарь: /calendar 12";
+const PERSONAL_HELP=PERSONAL_COMMANDS.map(([c,d])=>"/"+c+" — "+d).join("\n")+"\n\nРегистрация: /register 13.12 Имя\nПраздничный Starr Drop открывается в группе Roma12.";
 const json = (data,status=200)=>Response.json(data,{status});
 const dateNow = ()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 const nick = p=>(p.username||"").replace(/^@/,"").toLowerCase();
@@ -96,6 +99,11 @@ async function handle(env,m){
   if(target&&target!==String(env.BOT_USERNAME||"").replace(/^@/,"").toLowerCase())return;
   const adminOnly=PRIVATE_COMMANDS.includes(cmd);
   if(!COMMANDS.some(([c])=>c===cmd)&&cmd!=="start"&&!adminOnly)return;
+  if(!privateChat&&!GROUP_COMMANDS.some(([c])=>c===cmd)){
+    if(PERSONAL_COMMANDS.some(([c])=>c===cmd))await tg(env,"sendMessage",{chat_id:m.chat.id,text:"🔒 Эта команда доступна в личных сообщениях бота.",reply_markup:{inline_keyboard:[[{text:"Перейти к боту",url:"https://t.me/"+String(env.BOT_USERNAME).replace(/^@/,"")}]]}});
+    return;
+  }
+  if(privateChat&&cmd==="starrdrop"){await reply(env,m.chat.id,"🎁 Открой Starr Drop в группе Roma12, чтобы друзья увидели твою награду!");return;}
   if(cmd==="myid"){
     if(privateChat)await reply(env,m.chat.id,"Твой Telegram ID: "+m.from.id+"\nПередай его администратору для привязки даты рождения.");
     else await reply(env,m.chat.id,"Отправь /myid в личные сообщения бота.");
@@ -116,10 +124,12 @@ async function handle(env,m){
   if(adminOnly&&!privateChat)return; // Never advertise admin commands in the group.
   let admin=false;
   if(privateChat){
-    admin=await isAdmin(env,m);
-    if(!admin){if(cmd==="start"||cmd==="help")await reply(env,m.chat.id,"Личный кабинет: /profile. Твой Telegram ID: "+m.from.id+" (также доступен через /myid). Передай ID администратору, если дата ещё не привязана.");return;}
-    if(cmd==="start"||cmd==="help"||cmd==="admin"){await reply(env,m.chat.id,ADMIN_HELP+"\n\nВеб-панель: /profile");return;}
-    if(!adminOnly&&cmd!=="stats")return;
+    let role;try{role=await miniRole(env,m.from);}catch{}
+    if(!role){if(!adminOnly)await reply(env,m.chat.id,"🔒 Доступ только для участников Roma12.");return;}
+    admin=role==="admin"||role==="owner";
+    if(adminOnly&&!admin)return;
+    if(cmd==="start"||cmd==="help"||cmd==="admin"){await reply(env,m.chat.id,PERSONAL_HELP+(admin?"\n\n"+ADMIN_HELP:""));return;}
+    if(!adminOnly&&!PERSONAL_COMMANDS.some(([c])=>c===cmd)){await reply(env,m.chat.id,"Эта команда доступна в группе Roma12.");return;}
   }
   if(cmd==="bindid"){const result=await bindBirthday(env,rest[0],rest[1]||"",String(m.from.id));await reply(env,m.chat.id,result.ok?"✅ Telegram ID привязан: "+result.id:result.error);return;}
   if(cmd==="testdrop"){await sendDrop(env,m.chat.id,"",pickDrop(),true);return;}
@@ -133,7 +143,7 @@ async function handle(env,m){
   const today=dateNow(), people=await roster(env), user=m.from, uname=user.username?"@"+user.username:null;
   const self=await env.DB.prepare("SELECT * FROM registrations WHERE user_id=?").bind(String(user.id)).first();
   const legacy=uname?BASE.find(p=>nick(p)===nick({username:uname})):null;
-  let out=HELP;
+  let out=privateChat?PERSONAL_HELP:HELP;
   switch(cmd){
     case "birthdays": out="🎂 Календарь дней рождения\n"+people.map(p=>dateLabel(p)+" — "+name(p)).join("\n");break;
     case "calendar": {
@@ -504,7 +514,11 @@ export default {async scheduled(controller,env,ctx){ctx.waitUntil(scheduledBirth
       await env.DB.prepare("INSERT OR IGNORE INTO congratulations(date,people) VALUES(?,?)").bind(data.date,data.people).run();return json({ok:true});
     }
     if(path==="/api/setup"&&request.method==="POST"){
-      await tg(env,"setMyCommands",{commands:COMMANDS.map(([command,description])=>({command,description}))});
+      const menu=items=>items.map(([command,description])=>({command,description}));
+      await tg(env,"setMyCommands",{commands:menu(GROUP_COMMANDS)});
+      await tg(env,"setMyCommands",{scope:{type:"all_group_chats"},commands:menu(GROUP_COMMANDS)});
+      await tg(env,"setMyCommands",{scope:{type:"chat",chat_id:env.CHAT_ID},commands:menu(GROUP_COMMANDS)});
+      await tg(env,"setMyCommands",{scope:{type:"all_private_chats"},commands:menu(PERSONAL_COMMANDS)});
       await tg(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Профиль",web_app:{url:"https://birthday-bot.iv040606.workers.dev/app"}}});
       await tg(env,"setWebhook",{url:new URL("/telegram",request.url).href,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]});return json({ok:true});
     }
