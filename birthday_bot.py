@@ -1,4 +1,6 @@
 import json
+import random
+import html
 import os
 import requests
 from datetime import datetime
@@ -69,14 +71,23 @@ def send_telegram_message(birthdays_list, date_str):
     
     mentions = [format_mention(p) for p in birthdays_list]
     
+    greetings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'congratulations.json')
+    with open(greetings_path, 'r', encoding='utf-8') as f:
+        greetings = json.load(f)
+    if not isinstance(greetings, list) or not greetings or not all(isinstance(p, str) and p.strip() for p in greetings):
+        raise ValueError("Некорректный список поздравлений")
+    greeting = html.escape(random.choice(greetings))
+    mentions = [html.escape(mention) for mention in mentions]
+
     if len(mentions) == 1:
-        msg = f"🎉 Сегодня день рождения у {mentions[0]}! Поздравляем! 🎂"
+        header = f"🎉 Сегодня день рождения у {mentions[0]}!"
     elif len(mentions) == 2:
-        msg = f"🎉 Дни рождения у {mentions[0]} и {mentions[1]}! Поздравляем! "
+        header = f"🎉 Дни рождения у {mentions[0]} и {mentions[1]}!"
     else:
         names = ", ".join(mentions[:-1]) + f" и {mentions[-1]}"
-        msg = f" Дни рождения у: {names}! Поздравляем! 🎂"
-    
+        header = f"🎉 Дни рождения у: {names}!"
+    msg = f"{header}\n\n{greeting} 🎂"
+
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = {'chat_id': chat_id, 'text': msg, 'parse_mode': 'HTML'}
     
