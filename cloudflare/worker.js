@@ -436,6 +436,17 @@ async function miniProfile(env,user){
   return {id:String(user.id),name:[user.first_name,user.last_name].filter(Boolean).join(" "),username:user.username||null,birthday:row&&!row.deleted?row:null,drops:results};
 }
 
+async function autoBindBirthday(env,user){
+  const uid=String(user.id),username=nick(user);
+  if(!username||user.is_bot||!/^\d{1,16}$/.test(uid))return;
+  const rows=await miniRows(env);
+  if(rows.some(p=>String(p.user_id||"")===uid))return;
+  const matches=rows.filter(p=>nick(p)===username);
+  if(matches.length!==1||matches[0].deleted||/^\d+$/.test(matches[0].user_id||""))return;
+  // bindBirthday independently checks live group membership and current Telegram username.
+  const result=await bindBirthday(env,matches[0].key,uid,"auto:"+uid);
+  if(!result.ok)console.warn("Automatic birthday binding skipped",result.error);
+}
 async function bindBirthday(env,key,uid,actor){
   if(typeof key!=="string"||! /^\d{1,16}$/.test(uid)||!Number.isSafeInteger(Number(uid)))return {error:"Укажи корректный числовой Telegram ID."};
   const rows=await miniRows(env), p=rows.find(x=>x.key===key&&!x.deleted);
@@ -495,7 +506,10 @@ async function miniApi(request,env,path){
   if(!role)return json({error:"Доступ только для участников Roma12."},403);
   const id=String(user.id);
   await env.DB.prepare("INSERT INTO mini_users(user_id,username,display_name,last_seen) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,last_seen=excluded.last_seen").bind(id,user.username||null,[user.first_name,user.last_name].filter(Boolean).join(" ").slice(0,160),new Date().toISOString()).run();
-  if(path==="/mini/me"&&request.method==="GET")return json({role,profile:await miniProfile(env,user)});
+  if(path==="/mini/me"&&request.method==="GET"){
+    try{await autoBindBirthday(env,user);}catch(e){console.warn("Automatic birthday binding failed",e.name);}
+    return json({role,profile:await miniProfile(env,user)});
+  }
   if(path==="/mini/calendar"&&request.method==="GET"){
     const rows=(await miniRows(env)).filter(p=>!p.deleted);
     const {results:known}=await env.DB.prepare("SELECT user_id,username,display_name FROM mini_users").all();
@@ -678,6 +692,7 @@ export default {async scheduled(controller,env,ctx){ctx.waitUntil(scheduledBirth
             env.DB.prepare("UPDATE mini_users SET username=NULL WHERE lower(username)=lower(?) AND user_id<>?").bind(u.username||"",String(u.id)),
             env.DB.prepare("INSERT INTO mini_users(user_id,username,display_name,last_seen) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,last_seen=excluded.last_seen").bind(String(u.id),u.username||null,[u.first_name,u.last_name].filter(Boolean).join(" ").slice(0,160),new Date().toISOString())
           ]);
+          if(m.chat?.type==="private"&&/^\/(?:start|profile|register|mybirthday|myid)(?:@\w+)?(?:\s|$)/i.test(m.text||""))await autoBindBirthday(env,u);
         }catch(e){console.error("Calendar identity sync failed",e.name);}
         }
       }
