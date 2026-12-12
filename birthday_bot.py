@@ -55,9 +55,12 @@ def get_today_birthdays():
     return birthdays, date_str
 
 def format_mention(person):
-    if person.get('username'):
-        return f"@{person['username'].lstrip('@')}"
-    return person['display_name']
+    name = person.get('display_name')
+    username = person.get('username')
+    if username:
+        mention = '@' + username.lstrip('@')
+        return f"{name} ({mention})" if name else mention
+    return name or 'именинник'
 
 def send_telegram_message(birthdays_list, date_str):
     bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
