@@ -629,7 +629,7 @@ async function scheduledBirthday(env,scheduledTime){
   const date=scheduled.toISOString().slice(0,10);
   if(date!==dateNow()||scheduled.getUTCHours()!==0)return;
   if(await env.DB.prepare("SELECT date FROM congratulations WHERE date=?").bind(date).first()&&!await env.DB.prepare("SELECT date FROM birthday_delivery WHERE date=?").bind(date).first())return;
-  const people=(await roster(env)).filter(p=>p.day===scheduled.getUTCDate()&&p.month===scheduled.getUTCMonth()+1);
+  const people=(await roster(env)).filter(p=>Number(p.day)===scheduled.getUTCDate()&&Number(p.month)===scheduled.getUTCMonth()+1);
   if(!people.length)return;
   // Atomic reservation: concurrent triggers cannot both send the same text.
   let row=await env.DB.prepare("SELECT * FROM birthday_delivery WHERE date=?").bind(date).first();
@@ -702,6 +702,13 @@ export default {async scheduled(controller,env,ctx){ctx.waitUntil(scheduledBirth
       return json({ok:true});
     }
     if(!env.API_SECRET||request.headers.get("Authorization")!=="Bearer "+env.API_SECRET)return json({error:"forbidden"},403);
+    if(path==="/api/scheduler/run"&&request.method==="POST"){
+      const now=Date.now(),local=new Date(now+5*3600000);
+      const midnight=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate())-5*3600000;
+      await scheduledBirthday(env,midnight);
+      const date=local.toISOString().slice(0,10);
+      return json({date,delivery:await env.DB.prepare("SELECT * FROM birthday_delivery WHERE date=?").bind(date).first()});
+    }
     if(path==="/api/scheduler/status"&&request.method==="GET"){
       const {results}=await env.DB.prepare("SELECT * FROM birthday_delivery ORDER BY date DESC LIMIT 10").all();
       const {results:used}=await env.DB.prepare("SELECT COUNT(*) AS n FROM birthday_used_greetings").all();
