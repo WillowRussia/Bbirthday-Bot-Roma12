@@ -2,57 +2,44 @@ import json
 import random
 import html
 import os
-import requests
+from pathlib import Path
 from datetime import datetime
+import requests
 import pytz
 
-FLAG_FILE = 'sent_today.flag'
+ROOT = Path(__file__).resolve().parent
+FLAG_FILE = ROOT / 'sent_today.flag'
 
-def get_session():
-    session = requests.Session()
-    session.timeout = 10
-    return session
-
-def is_already_sent(tashkent_date_str):
-    """Читает флаг из репозитория"""
-    if not os.path.exists(FLAG_FILE):
-        return False
-    
+def read_state():
     try:
-        with open(FLAG_FILE, 'r') as f:
-            saved_date = f.read().strip()
-        return saved_date == tashkent_date_str
-    except Exception:
-        return False
+        raw = FLAG_FILE.read_text(encoding='utf-8').strip()
+        if raw.startswith('{'):
+            state = json.loads(raw)
+            if isinstance(state, dict):
+                return state
+        return {'date': raw, 'used_greetings': []}
+    except (OSError, ValueError):
+        return {'date': '', 'used_greetings': []}
 
-def mark_as_sent(tashkent_date_str):
-    """Записывает дату в локальный файл (потом закоммитится в YAML)"""
-    with open(FLAG_FILE, 'w') as f:
-        f.write(tashkent_date_str)
-    print(f"💾 Создан/обновлен файл статуса: {tashkent_date_str}")
+def is_already_sent(date_str):
+    return read_state().get('date') == date_str
+
+def mark_as_sent(date_str, used=None):
+    state = read_state()
+    state['date'] = date_str
+    if used is not None:
+        state['used_greetings'] = used
+    temp = FLAG_FILE.with_suffix('.tmp')
+    temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    temp.replace(FLAG_FILE)
 
 def get_today_birthdays():
-    tz_tashkent = pytz.timezone('Asia/Tashkent')
-    now_tashkent = datetime.now(tz_tashkent)
-    
-    current_day = now_tashkent.day
-    current_month = now_tashkent.month
-    date_str = now_tashkent.strftime('%Y-%m-%d')
-    
-    print(f"🕰️ Время в Ташкенте: {now_tashkent.strftime('%Y-%m-%d %H:%M:%S')}")
-
-    # Проверка дублей через Git-файл
+    now = datetime.now(pytz.timezone('Asia/Tashkent'))
+    date_str = now.strftime('%Y-%m-%d')
     if is_already_sent(date_str):
-        print("✅ Поздравления уже были отправлены сегодня. Пропускаем.")
         return None, None
-
-    with open('birthdays.json', 'r', encoding='utf-8') as f:
-        data = json.load(f)
-    
-    birthdays = [p for p in data['birthdays'] 
-                 if p['day'] == current_day and p['month'] == current_month]
-    
-    return birthdays, date_str
+    data = json.loads((ROOT / 'birthdays.json').read_text(encoding='utf-8'))
+    return [p for p in data['birthdays'] if p['day'] == now.day and p['month'] == now.month], date_str
 
 def format_mention(person):
     name = person.get('display_name')
@@ -62,70 +49,86 @@ def format_mention(person):
         return f"{name} ({mention})" if name else mention
     return name or 'именинник'
 
+def choose_greeting():
+    greetings = json.loads((ROOT / 'congratulations.json').read_text(encoding='utf-8'))
+    if not isinstance(greetings, list) or not greetings or not all(isinstance(p, str) and p.strip() for p in greetings):
+        raise ValueError('Некорректный список поздравлений')
+    used = set(read_state().get('used_greetings', []))
+    available = [p for p in greetings if p not in used]
+    if not available:
+        used.clear()
+        available = greetings
+    selected = random.choice(available)
+    used.add(selected)
+    return selected, sorted(used)
+
+def telegram(session, token, method, **kwargs):
+    response = session.post(f'https://api.telegram.org/bot{token}/{method}', timeout=(10, 90), **kwargs)
+    if not response.ok or not response.json().get('ok'):
+        raise RuntimeError(f'Telegram {method}: HTTP {response.status_code}')
+    return response.json()
+
+def optional(label, action):
+    try:
+        action()
+        print(f'✅ {label}')
+    except Exception as exc:
+        # Never log a request URL containing the bot token.
+        print(f'⚠️ {label}: {type(exc).__name__}')
+
 def send_telegram_message(birthdays_list, date_str):
-    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-    chat_id = os.environ.get('CHAT_ID')
-    
     if not birthdays_list:
-        print("ℹ️ Сегодня нет именинников")
-        # Всё равно ставим метку, чтобы не проверять повторно
         mark_as_sent(date_str)
         return
-    
-    mentions = [format_mention(p) for p in birthdays_list]
-    
-    greetings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'congratulations.json')
-    with open(greetings_path, 'r', encoding='utf-8') as f:
-        greetings = json.load(f)
-    if not isinstance(greetings, list) or not greetings or not all(isinstance(p, str) and p.strip() for p in greetings):
-        raise ValueError("Некорректный список поздравлений")
-    greeting = html.escape(random.choice(greetings))
-    mentions = [html.escape(mention) for mention in mentions]
-
-    if len(mentions) == 1:
-        header = f"🎉 Сегодня день рождения у {mentions[0]}!"
-    elif len(mentions) == 2:
-        header = f"🎉 Дни рождения у {mentions[0]} и {mentions[1]}!"
+    token = os.environ.get('TELEGRAM_BOT_TOKEN')
+    chat_id = os.environ.get('CHAT_ID')
+    if not token or not chat_id:
+        raise RuntimeError('Telegram configuration missing')
+    greeting, used = choose_greeting()
+    names = [html.escape(format_mention(p)) for p in birthdays_list]
+    if len(names) == 1:
+        header = f'🎉 Сегодня день рождения у {names[0]}!'
     else:
-        names = ", ".join(mentions[:-1]) + f" и {mentions[-1]}"
-        header = f"🎉 Дни рождения у: {names}!"
-    msg = f"{header}\n\n{greeting} 🎂"
-
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload = {'chat_id': chat_id, 'text': msg, 'parse_mode': 'HTML'}
-    
-    try:
-        response = get_session().post(url, json=payload, timeout=10)
-        if response.status_code == 200:
-            print("✅ Сообщение отправлено!")
-            mark_as_sent(date_str) # Не повторяем уже отправленное поздравление
-            video_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'birthday.mp4')
-            if not os.path.isfile(video_path):
-                print("⚠️ Файл birthday.mp4 отсутствует")
-                return
-            try:
-                with open(video_path, 'rb') as video:
-                    video_response = get_session().post(
-                        f"https://api.telegram.org/bot{bot_token}/sendVideo",
-                        data={'chat_id': chat_id, 'supports_streaming': 'true'},
-                        files={'video': ('birthday.mp4', video, 'video/mp4')},
-                        timeout=(10, 90)
-                    )
-                if video_response.ok and video_response.json().get('ok'):
-                    print("✅ Видео отправлено!")
-                else:
-                    print(f"❌ Ошибка отправки видео: {video_response.status_code}")
-            except (OSError, requests.RequestException, ValueError):
-                print("❌ Не удалось отправить видео")
-        else:
-            print(f"❌ Ошибка Telegram API: {response.status_code}")
-    except Exception as e:
-        print(f"❌ Ошибка сети: {e}")
+        header = '🎉 Сегодня празднуют день рождения: ' + ', '.join(names) + '!'
+    msg = f'{header}\n\n{html.escape(greeting)} 🎂'
+    with requests.Session() as session:
+        telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': msg, 'parse_mode': 'HTML'})
+        # The greeting must not be repeated if an optional attachment fails.
+        mark_as_sent(date_str, used)
+        print('✅ Поздравление отправлено')
+        def send_video():
+            candidates = sorted((ROOT / 'videos').glob('*.mp4'))
+            original = ROOT / 'birthday.mp4'
+            if original.is_file():
+                candidates.append(original)
+            if not candidates:
+                raise FileNotFoundError('No birthday videos')
+            with random.choice(candidates).open('rb') as video:
+                telegram(session, token, 'sendVideo', data={'chat_id': chat_id, 'supports_streaming': 'true'}, files={'video': ('birthday.mp4', video, 'video/mp4')})
+        optional('Видео', send_video)
+        # Import artwork only after sending the original greeting and video.
+        try:
+            from birthday_media import artwork, virtual_drop
+        except ImportError:
+            print('⚠️ Pillow или модуль оформления недоступны')
+            return
+        for person in birthdays_list:
+            def send_art(meme=False):
+                with artwork(person, meme=meme) as image:
+                    telegram(session, token, 'sendPhoto', data={'chat_id': chat_id}, files={'photo': ('meme.png' if meme else 'card.png', image, 'image/png')})
+            optional('Персональная открытка', send_art)
+            optional('Мем', lambda: send_art(meme=True))
+            def send_drop():
+                rarity, reward = virtual_drop()
+                text = f'⭐ Праздничный Starr Drop для {format_mention(person)}!\n\n{rarity}: {reward}\n\nВиртуальный шуточный подарок, не игровой предмет.'
+                telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': text})
+            optional('Starr Drop', send_drop)
 
 if __name__ == '__main__':
     try:
         birthdays, date_str = get_today_birthdays()
         if birthdays is not None:
             send_telegram_message(birthdays, date_str)
-    except Exception as e:
-        print(f"💥 Критическая ошибка: {e}")
+    except Exception as exc:
+        print(f'❌ Ошибка: {type(exc).__name__}')
+        raise SystemExit(1)
