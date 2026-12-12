@@ -698,12 +698,33 @@ export default {async scheduled(controller,env,ctx){ctx.waitUntil(scheduledBirth
       if(!/^\d{4}-\d{2}-\d{2}$/.test(data.date)||!Number.isInteger(data.people)||data.people<1)return json({error:"invalid"},400);
       await env.DB.prepare("INSERT OR IGNORE INTO congratulations(date,people) VALUES(?,?)").bind(data.date,data.people).run();return json({ok:true});
     }
+    if(path==="/api/commands/clear-member"&&request.method==="POST"){
+      const body=await request.json(),uid=Number(body.user_id);
+      if(!Number.isSafeInteger(uid)||uid<1)return json({error:"invalid user ID"},400);
+      for(const language_code of ["","ru","en","uz"])await tg(env,"deleteMyCommands",{scope:{type:"chat_member",chat_id:env.CHAT_ID,user_id:uid},language_code});
+      return json({ok:true});
+    }
+    if(path==="/api/commands/status"&&request.method==="GET"){
+      const scopes=[{type:"default"},{type:"all_group_chats"},{type:"all_chat_administrators"},{type:"chat",chat_id:env.CHAT_ID},{type:"chat_administrators",chat_id:env.CHAT_ID},{type:"all_private_chats"}];
+      const result=[];
+      for(const scope of scopes)for(const language_code of ["","ru","en","uz"])result.push({scope:scope.type,language:language_code||"default",commands:(await tg(env,"getMyCommands",{scope,language_code})).map(x=>x.command)});
+      return json({ok:true,scopes:result});
+    }
     if(path==="/api/setup"&&request.method==="POST"){
       const menu=items=>items.map(([command,description])=>({command,description}));
-      await tg(env,"setMyCommands",{commands:menu(GROUP_COMMANDS)});
-      await tg(env,"setMyCommands",{scope:{type:"all_group_chats"},commands:menu(GROUP_COMMANDS)});
-      await tg(env,"setMyCommands",{scope:{type:"chat",chat_id:env.CHAT_ID},commands:menu(GROUP_COMMANDS)});
-      await tg(env,"setMyCommands",{scope:{type:"all_private_chats"},commands:menu(PERSONAL_COMMANDS)});
+      const group=menu(GROUP_COMMANDS),personal=menu(PERSONAL_COMMANDS);
+      // Telegram resolves language-specific and member-specific scopes first.
+      const scopes=[
+        [{type:"default"},group],
+        [{type:"all_group_chats"},group],
+        [{type:"all_chat_administrators"},group],
+        [{type:"chat",chat_id:env.CHAT_ID},group],
+        [{type:"chat_administrators",chat_id:env.CHAT_ID},group],
+        [{type:"all_private_chats"},personal]
+      ];
+      for(const [scope,commands] of scopes){
+        for(const language_code of ["","ru","en","uz"])await tg(env,"setMyCommands",{scope,commands,language_code});
+      }
       await tg(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Профиль",web_app:{url:"https://birthday-bot.iv040606.workers.dev/app"}}});
       await tg(env,"setWebhook",{url:new URL("/telegram",request.url).href,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]});return json({ok:true});
     }
