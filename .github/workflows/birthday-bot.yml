@@ -29,6 +29,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           TZ: Asia/Tashkent
+          BIRTHDAY_API_URL: ${{ vars.BIRTHDAY_API_URL }}
+          BIRTHDAY_API_SECRET: ${{ secrets.BIRTHDAY_API_SECRET }}
         run: python birthday_bot.py
 
       - name: Commit status file if changed
