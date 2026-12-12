@@ -37,6 +37,14 @@ RARITIES = [
     ("Мифический", 5, 4, "#ff6d82"),
     ("Легендарный", 2, 5, "#ffcf49"),
 ]
+DROP_FILES = dict(zip([r[0] for r in RARITIES], ["rare.png", "super_rare.png", "epic.png", "mythic.png", "legendary.png"]))
+ASSETS = Path(__file__).resolve().parent / "assets" / "starr_drops"
+
+def drop_art(rarity):
+    with Image.open(ASSETS / DROP_FILES[rarity]) as source:
+        art = source.convert("RGB")
+    return art
+
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 
 def font(size, bold=True):
@@ -100,14 +108,9 @@ def artwork(person, meme=False):
         text_center(d, random.choice(MEME_STARTS), 110, 48, 810)
     else:
         text_center(d, "С ДНЁМ РОЖДЕНИЯ!", 110, 54, 810)
-    # Original cartoon star mascot; no external game assets.
-    star(d,500,480,240,accent)
-    mood = random.randrange(5)
-    for x in (445,555):
-        d.ellipse((x-19,420,x+19,475), fill="#18213a")
-        if mood in (1,3):
-            d.ellipse((x-8,426,x+4,438), fill="white")
-    d.arc((455,465,545,530), 0,180, fill="#18213a", width=9)
+    art = drop_art(random.choice(list(DROP_FILES)))
+    art.thumbnail((610, 490), Image.Resampling.LANCZOS)
+    img.paste(art, ((1000-art.width)//2, 220))
     text_center(d, name, 730, 64, 810)
     if meme:
         text_center(d, random.choice(MEME_ENDS), 815, 30, 810)
