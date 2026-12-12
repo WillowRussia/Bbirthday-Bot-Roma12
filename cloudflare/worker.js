@@ -1,7 +1,7 @@
 // Telegram webhook and authenticated API for the scheduled Python bot.
 const BASE = [{"username":"@abdu_kharimov_22","display_name":"Абдухат","day":22,"month":1},{"username":"@Jam_Dj_1904","display_name":"Джамалиддин","day":19,"month":4},{"username":null,"display_name":"Билол","day":6,"month":5},{"username":"@TetovM","display_name":"Максимс","day":7,"month":5},{"username":"@CaS1E","display_name":"Илья","day":4,"month":6},{"username":null,"display_name":"Фирдавс","day":13,"month":6},{"username":"@txriy","display_name":"Амир","day":25,"month":6},{"username":"@murodjonuz","display_name":"Муродджон","day":2,"month":7},{"username":null,"display_name":"Дарий","day":18,"month":7},{"username":"@Dravstvuy","display_name":"Амир","day":29,"month":7},{"username":"@tyrsos","display_name":"Настя","day":20,"month":8},{"username":"@PAS_Top4ik","display_name":"Саид","day":23,"month":8},{"username":"@ace_702","display_name":"Ace 702","day":7,"month":9},{"username":"@Abduaxat01","display_name":"Абдухат","day":19,"month":9},{"username":"@k39dydshol","display_name":null,"day":11,"month":10},{"username":"@libertyndestiny","display_name":"Люба","day":17,"month":11},{"username":"@Arteabuxgaltea","display_name":"Арслан","day":19,"month":11},{"username":"@AbbosM_tg","display_name":"Аббос","day":19,"month":11},{"username":"@Shadow_King16","display_name":"Шухрат","day":20,"month":11},{"username":"@Lukito_11","display_name":"Хожи","day":28,"month":11},{"username":"@mirhojio7","display_name":"Мирходжи","day":6,"month":12},{"username":"@pug357","display_name":"Эрик","day":10,"month":12},{"username":"@Cho_xochish","display_name":"Бахти","day":13,"month":12}];
 const COMMANDS = [
-["help","Список команд"],["birthdays","Календарь на год"],["calendar","Календарь на месяц"],["next","Ближайшие именинники"],["today","Сегодняшние именинники"],["register","Однократно зарегистрировать свою дату"],["mybirthday","Моя дата"],["stats","Статистика"],["random","Случайное поздравление"],["starrdrop","Открыть подарок в день рождения"],["profile","Открыть личный кабинет"]];
+["help","Список команд"],["birthdays","Календарь на год"],["calendar","Календарь на месяц"],["next","Ближайшие именинники"],["today","Сегодняшние именинники"],["register","Однократно зарегистрировать свою дату"],["mybirthday","Моя дата"],["stats","Статистика"],["starrdrop","Открыть подарок в день рождения"],["profile","Открыть личный кабинет"]];
 const ADMIN_HELP = "🔐 Закрытая панель Roma12\n\n/table — список записей с идентификаторами\n/addbirthday @username ДД.ММ Имя — новая запись\n/addbirthday - ДД.ММ Имя — запись без ника\n/editbirthday @username ДД.ММ Имя — изменить запись (можно использовать ID из /table)\n/deletebirthday @username — удалить запись (или ID)\n/testdrop — проверить случайный подарок\n/stats — статистика\n\nИзменения сохраняются в общей базе D1.";
 const PRIVATE_COMMANDS = ["admin","table","addbirthday","editbirthday","deletebirthday","testdrop"];
 const DROPS = [
@@ -98,6 +98,16 @@ async function handle(env,m){
   if(!COMMANDS.some(([c])=>c===cmd)&&cmd!=="start"&&!adminOnly)return;
   if(cmd==="profile"&&privateChat){await tg(env,"sendMessage",{chat_id:m.chat.id,text:"Личный кабинет Roma12",reply_markup:{inline_keyboard:[[{text:"Открыть приложение",web_app:{url:"https://birthday-bot.iv040606.workers.dev/app"}}]]}});return;}
   if(cmd==="profile"){await reply(env,m.chat.id,"Открой личные сообщения бота и отправь /profile.");return;}
+  if(cmd==="starrdrop"){
+    if(privateChat){
+      let role;
+      try{role=await miniRole(env,m.from);}catch{await reply(env,m.chat.id,"⚠️ Не удалось проверить доступ. Попробуй чуть позже.");return;}
+      if(!role){await reply(env,m.chat.id,"🔒 Подарки доступны участникам Roma12.");return;}
+    }
+    try{await openDrop(env,m.from,m.chat.id);}
+    catch(e){console.error("Starr Drop failed",e.name);await reply(env,m.chat.id,"⚠️ Не удалось открыть Starr Drop. Попробуй позже или сообщи администратору.");}
+    return;
+  }
   if(adminOnly&&!privateChat)return; // Never advertise admin commands in the group.
   let admin=false;
   if(privateChat){
@@ -107,7 +117,6 @@ async function handle(env,m){
     if(!adminOnly&&cmd!=="stats")return;
   }
   if(cmd==="testdrop"){await sendDrop(env,m.chat.id,"",pickDrop(),true);return;}
-  if(cmd==="starrdrop"){await openDrop(env,m.from,m.chat.id);return;}
   if(cmd==="table"){
     const {results}=await env.DB.prepare("SELECT * FROM registrations").all();
     const replaced=new Set(results.map(p=>p.original_username).filter(Boolean));
@@ -180,7 +189,6 @@ async function handle(env,m){
       const reg=await env.DB.prepare("SELECT COUNT(*) AS n FROM registrations WHERE deleted=0").first();
       out="📊 Участников: "+people.length+"\nПоздравительных дней: "+totals.runs+"\nПоздравлено: "+totals.people+"\nКоманд: "+count.value+"\nСамостоятельных регистраций: "+reg.n+"\nПоследнее поздравление: "+(totals.last||"нет данных")+"\nСтатистика с момента подключения.";break;
     }
-    case "random": {const phrases=["Желаем апать кубки без тильта!","Пусть каждый матч будет победным!","Желаем легендарного везения!","Пусть каждый день приносит радость!"];out=phrases[Math.floor(Math.random()*phrases.length)];break;}
   }
   await reply(env,m.chat.id,out);
 }
@@ -302,6 +310,7 @@ export default {async fetch(request,env){
     }
     if(path==="/api/setup"&&request.method==="POST"){
       await tg(env,"setMyCommands",{commands:COMMANDS.map(([command,description])=>({command,description}))});
+      await tg(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Профиль",web_app:{url:"https://birthday-bot.iv040606.workers.dev/app"}}});
       await tg(env,"setWebhook",{url:new URL("/telegram",request.url).href,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query"]});return json({ok:true});
     }
     return json({error:"not found"},404);
