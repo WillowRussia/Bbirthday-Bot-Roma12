@@ -1,7 +1,7 @@
 // Telegram webhook and authenticated API for the scheduled Python bot.
 const BASE = [{"username":"@abdu_kharimov_22","display_name":"Абдухат","day":22,"month":1},{"username":"@Jam_Dj_1904","display_name":"Джамалиддин","day":19,"month":4},{"username":null,"display_name":"Билол","day":6,"month":5},{"username":"@TetovM","display_name":"Максимс","day":7,"month":5},{"username":"@CaS1E","display_name":"Илья","day":4,"month":6},{"username":null,"display_name":"Фирдавс","day":13,"month":6},{"username":"@txriy","display_name":"Амир","day":25,"month":6},{"username":"@murodjonuz","display_name":"Муродджон","day":2,"month":7},{"username":null,"display_name":"Дарий","day":18,"month":7},{"username":"@Dravstvuy","display_name":"Амир","day":29,"month":7},{"username":"@tyrsos","display_name":"Настя","day":20,"month":8},{"username":"@PAS_Top4ik","display_name":"Саид","day":23,"month":8},{"username":"@ace_702","display_name":"Ace 702","day":7,"month":9},{"username":"@Abduaxat01","display_name":"Абдухат","day":19,"month":9},{"username":"@k39dydshol","display_name":null,"day":11,"month":10},{"username":"@libertyndestiny","display_name":"Люба","day":17,"month":11},{"username":"@Arteabuxgaltea","display_name":"Арслан","day":19,"month":11},{"username":"@AbbosM_tg","display_name":"Аббос","day":19,"month":11},{"username":"@Shadow_King16","display_name":"Шухрат","day":20,"month":11},{"username":"@Lukito_11","display_name":"Хожи","day":28,"month":11},{"username":"@mirhojio7","display_name":"Мирходжи","day":6,"month":12},{"username":"@pug357","display_name":"Эрик","day":10,"month":12},{"username":"@Cho_xochish","display_name":"Бахти","day":13,"month":12}];
 const COMMANDS = [
-["help","Список команд"],["birthdays","Календарь на год"],["calendar","Календарь на месяц"],["next","Ближайшие именинники"],["today","Сегодняшние именинники"],["register","Однократно зарегистрировать свою дату"],["mybirthday","Моя дата"],["stats","Статистика"],["random","Случайное поздравление"],["starrdrop","Открыть подарок в день рождения"]];
+["help","Список команд"],["birthdays","Календарь на год"],["calendar","Календарь на месяц"],["next","Ближайшие именинники"],["today","Сегодняшние именинники"],["register","Однократно зарегистрировать свою дату"],["mybirthday","Моя дата"],["stats","Статистика"],["random","Случайное поздравление"],["starrdrop","Открыть подарок в день рождения"],["profile","Открыть личный кабинет"]];
 const ADMIN_HELP = "🔐 Закрытая панель Roma12\n\n/table — список записей с идентификаторами\n/addbirthday @username ДД.ММ Имя — новая запись\n/addbirthday - ДД.ММ Имя — запись без ника\n/editbirthday @username ДД.ММ Имя — изменить запись (можно использовать ID из /table)\n/deletebirthday @username — удалить запись (или ID)\n/testdrop — проверить случайный подарок\n/stats — статистика\n\nИзменения сохраняются в общей базе D1.";
 const PRIVATE_COMMANDS = ["admin","table","addbirthday","editbirthday","deletebirthday","testdrop"];
 const DROPS = [
@@ -13,7 +13,7 @@ const DROPS = [
 ];
 async function isAdmin(env,m){
   if(m.sender_chat||!m.from||m.from.is_bot)return false;
-  try {const member=await tg(env,"getChatMember",{chat_id:env.CHAT_ID,user_id:m.from.id});return ["creator","administrator"].includes(member.status);} catch{return false;}
+  try {if(!env.OWNER_ID)return false;const role=await miniRole(env,m.from);return role==="owner"||role==="admin";} catch{return false;}
 }
 function pickDrop(){
   let roll=Math.random()*100;for(const d of DROPS){roll-=d[1];if(roll<0)return {asset:d[0],rarity:d[2],title:d[3],reward:d[4][Math.floor(Math.random()*d[4].length)]};}
@@ -96,12 +96,14 @@ async function handle(env,m){
   if(target&&target!==String(env.BOT_USERNAME||"").replace(/^@/,"").toLowerCase())return;
   const adminOnly=PRIVATE_COMMANDS.includes(cmd);
   if(!COMMANDS.some(([c])=>c===cmd)&&cmd!=="start"&&!adminOnly)return;
+  if(cmd==="profile"&&privateChat){await tg(env,"sendMessage",{chat_id:m.chat.id,text:"Личный кабинет Roma12",reply_markup:{inline_keyboard:[[{text:"Открыть приложение",web_app:{url:"https://birthday-bot.iv040606.workers.dev/app"}}]]}});return;}
+  if(cmd==="profile"){await reply(env,m.chat.id,"Открой личные сообщения бота и отправь /profile.");return;}
   if(adminOnly&&!privateChat)return; // Never advertise admin commands in the group.
   let admin=false;
   if(privateChat){
     admin=await isAdmin(env,m);
-    if(!admin){if(cmd==="start"||cmd==="help")await reply(env,m.chat.id,"Бот работает в группе Roma12.");return;}
-    if(cmd==="start"||cmd==="help"||cmd==="admin"){await reply(env,m.chat.id,ADMIN_HELP);return;}
+    if(!admin){if(cmd==="start"||cmd==="help")await reply(env,m.chat.id,"Личный кабинет: /profile. Бот работает в группе Roma12.");return;}
+    if(cmd==="start"||cmd==="help"||cmd==="admin"){await reply(env,m.chat.id,ADMIN_HELP+"\n\nВеб-панель: /profile");return;}
     if(!adminOnly&&cmd!=="stats")return;
   }
   if(cmd==="testdrop"){await sendDrop(env,m.chat.id,"",pickDrop(),true);return;}
@@ -182,10 +184,108 @@ async function handle(env,m){
   }
   await reply(env,m.chat.id,out);
 }
+
+async function miniIdentity(request,env){
+  const raw=request.headers.get("X-Telegram-Init-Data")||"";
+  if(!raw||raw.length>16000)return null;
+  const params=new URLSearchParams(raw), hash=params.get("hash");
+  if(!hash||!/^[a-f0-9]{64}$/i.test(hash))return null;
+  const keys=[...params.keys()];
+  if(new Set(keys).size!==keys.length)return null;
+  params.delete("hash");
+  const check=[...params.entries()].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).map(([k,v])=>k+"="+v).join("\n");
+  const enc=new TextEncoder();
+  const key=await crypto.subtle.importKey("raw",enc.encode("WebAppData"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const secret=await crypto.subtle.sign("HMAC",key,enc.encode(env.TELEGRAM_BOT_TOKEN));
+  const verifyKey=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+  const sig=Uint8Array.from(hash.match(/../g),x=>parseInt(x,16));
+  if(!await crypto.subtle.verify("HMAC",verifyKey,sig,enc.encode(check)))return null;
+  const timestamp=Number(params.get("auth_date")), now=Math.floor(Date.now()/1000);
+  if(!Number.isInteger(timestamp)||timestamp>now+60||now-timestamp>3600)return null;
+  let user;try{user=JSON.parse(params.get("user"));}catch{return null;}
+  if(!Number.isSafeInteger(user?.id)||user.id<1||user.is_bot)return null;
+  return user;
+}
+async function miniRole(env,user){
+  const id=String(user.id);
+  if(env.OWNER_ID&&id===String(env.OWNER_ID).trim())return "owner";
+  let member;
+  try{member=await tg(env,"getChatMember",{chat_id:env.CHAT_ID,user_id:user.id});}catch{return null;}
+  if(!["member","administrator","creator"].includes(member.status)&&!(member.status==="restricted"&&member.is_member))return null;
+  const grant=await env.DB.prepare("SELECT user_id FROM mini_admins WHERE user_id=?").bind(id).first();
+  return grant?"admin":"member";
+}
+async function miniRows(env){
+  const {results}=await env.DB.prepare("SELECT * FROM registrations").all();
+  const replaced=new Set(results.map(p=>p.original_username).filter(Boolean));
+  return [...BASE.map((p,i)=>({...p,key:baseKey(p,i),deleted:0})).filter(p=>!replaced.has(p.key)),...results.map(p=>({...p,key:p.user_id}))];
+}
+async function miniProfile(env,user){
+  // Existing nickname-only entries are not proof of account ownership.
+  const row=await env.DB.prepare("SELECT display_name,username,day,month,deleted FROM registrations WHERE user_id=?").bind(String(user.id)).first();
+  const {results}=await env.DB.prepare("SELECT date,asset,rarity,title,reward FROM starr_claims WHERE user_id=? ORDER BY date DESC").bind(String(user.id)).all();
+  return {id:String(user.id),name:[user.first_name,user.last_name].filter(Boolean).join(" "),username:user.username||null,birthday:row&&!row.deleted?row:null,drops:results};
+}
+async function miniApi(request,env,path){
+  const user=await miniIdentity(request,env);
+  if(!user)return json({error:"Открой приложение заново через Telegram."},401);
+  const role=await miniRole(env,user);
+  if(!role)return json({error:"Доступ только для участников Roma12."},403);
+  const id=String(user.id);
+  await env.DB.prepare("INSERT INTO mini_users(user_id,username,display_name,last_seen) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,last_seen=excluded.last_seen").bind(id,user.username||null,[user.first_name,user.last_name].filter(Boolean).join(" ").slice(0,160),new Date().toISOString()).run();
+  if(path==="/mini/me"&&request.method==="GET")return json({role,profile:await miniProfile(env,user)});
+  if(path==="/mini/calendar"&&request.method==="GET")return json({birthdays:(await roster(env)).map(p=>({display_name:p.display_name||p.username,day:p.day,month:p.month}))});
+  if(path==="/mini/stats"&&request.method==="GET"){
+    const totals=await env.DB.prepare("SELECT COUNT(*) AS runs,COALESCE(SUM(people),0) AS people FROM congratulations").first();
+    return json({...totals,registered:(await roster(env)).length});
+  }
+  if(role==="member")return json({error:"Недостаточно прав."},403);
+  if(path==="/mini/rows"&&request.method==="GET")return json({rows:await miniRows(env)});
+  if(path==="/mini/audit"&&request.method==="GET"){
+    const {results}=await env.DB.prepare("SELECT * FROM mini_audit ORDER BY id DESC LIMIT 100").all();return json({rows:results});
+  }
+  if(path==="/mini/rows"&&request.method==="POST"){
+    const body=await request.json(), action=body.action;
+    if(!["add","edit","delete"].includes(action))return json({error:"Неизвестная операция."},400);
+    const rows=await miniRows(env), current=rows.find(p=>p.key===body.key);
+    if(action!=="add"&&!current)return json({error:"Строка не найдена."},404);
+    let username=body.username===null||body.username===""?null:String(body.username||"").trim();
+    if(username&&!/^@[a-z0-9_]{5,32}$/i.test(username))return json({error:"Некорректный Telegram-ник."},400);
+    const day=Number(body.day),month=Number(body.month),display=String(body.display_name||"").trim();
+    if(action!=="delete"&&(!display||display.length>80||!Number.isInteger(day)||!Number.isInteger(month)||day<1||month<1||month>12||new Date(Date.UTC(2024,month-1,day)).getUTCMonth()!==month-1))return json({error:"Проверь имя и дату."},400);
+    if(action!=="delete"&&username&&rows.some(p=>p.key!==body.key&&nick(p)===nick({username})))return json({error:"Такой ник уже есть."},409);
+    const baseIndex=current?BASE.findIndex((p,i)=>baseKey(p,i)===current.key):-1;
+    const key=action==="add"?"admin:"+crypto.randomUUID():baseIndex>=0?"legacy:"+current.key:current.key;
+    const original=current?(baseIndex>=0?current.key:current.original_username||null):null;
+    const values=action==="delete"?[current.username,current.display_name||current.username||"Участник",current.day,current.month]:[username,display,day,month];
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO registrations(user_id,username,display_name,day,month,original_username,deleted) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,day=excluded.day,month=excluded.month,deleted=excluded.deleted").bind(key,...values,original,action==="delete"?1:0),
+      env.DB.prepare("INSERT INTO mini_audit(actor,action,target) VALUES(?,?,?)").bind(id,action,key)
+    ]);return json({ok:true});
+  }
+  if(role!=="owner")return json({error:"Только владелец управляет доступом."},403);
+  if(path==="/mini/access"&&request.method==="GET"){
+    const {results}=await env.DB.prepare("SELECT u.user_id,u.username,u.display_name,u.last_seen,CASE WHEN a.user_id IS NULL THEN 0 ELSE 1 END AS admin FROM mini_users u LEFT JOIN mini_admins a ON a.user_id=u.user_id ORDER BY u.last_seen DESC").all();
+    return json({users:results.map(p=>({...p,owner:p.user_id===String(env.OWNER_ID).trim()}))});
+  }
+  if(path==="/mini/access"&&request.method==="POST"){
+    const body=await request.json(),target=String(body.user_id||"");
+    if(!/^\d{1,20}$/.test(target)||target===String(env.OWNER_ID).trim()||typeof body.grant!=="boolean")return json({error:"Недопустимая операция."},400);
+    if(!await env.DB.prepare("SELECT user_id FROM mini_users WHERE user_id=?").bind(target).first())return json({error:"Пользователь ещё не открывал приложение."},404);
+    await env.DB.batch([
+      body.grant?env.DB.prepare("INSERT OR REPLACE INTO mini_admins(user_id,granted_by,granted_at) VALUES(?,?,?)").bind(target,id,new Date().toISOString()):env.DB.prepare("DELETE FROM mini_admins WHERE user_id=?").bind(target),
+      env.DB.prepare("INSERT INTO mini_audit(actor,action,target) VALUES(?,?,?)").bind(id,body.grant?"grant":"revoke",target)
+    ]);return json({ok:true});
+  }
+  return json({error:"Не найдено."},404);
+}
+
 export default {async fetch(request,env){
   const path=new URL(request.url).pathname;
   try{
     if(path==="/"&&request.method==="GET")return new Response("Birthday Bot");
+    if(path==="/app"&&request.method==="GET")return new Response(MINI_HTML,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+    if(path.startsWith("/mini/")){const response=await miniApi(request,env,path);response.headers.set("Cache-Control","no-store");return response;}
     if(path==="/telegram"&&request.method==="POST"){
       if(!env.WEBHOOK_SECRET||request.headers.get("X-Telegram-Bot-Api-Secret-Token")!==env.WEBHOOK_SECRET)return json({error:"forbidden"},403);
       const update=await request.json();if(update.message)await handle(env,update.message);
@@ -207,3 +307,5 @@ export default {async fetch(request,env){
     return json({error:"not found"},404);
   }catch(e){console.error("Request failed",e.name);return json({error:"internal"},500);}
 }};
+
+const MINI_HTML = "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Roma12 • Birthday Club</title><script src=\"https://telegram.org/js/telegram-web-app.js\"></script><style>\n:root{color-scheme:dark;--bg:#101320;--card:#1b2032;--line:#343c55;--text:#f4f6ff;--muted:#aeb8d0;--accent:#f9cf5b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}main{max-width:980px;margin:auto;padding:20px 16px 48px}header{display:flex;align-items:center;gap:12px;margin-bottom:20px}.logo{background:var(--accent);color:#182033;width:48px;height:48px;border-radius:15px;display:grid;place-items:center;font-size:26px}h1{font-size:23px;margin:0}h2{font-size:19px;margin:0 0 16px}p{line-height:1.55}.muted{color:var(--muted);font-size:13px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0}.nav{display:flex;gap:8px;overflow:auto;padding-bottom:8px}button{border:1px solid var(--line);background:#292f45;color:var(--text);border-radius:10px;padding:11px 14px;font:inherit;cursor:pointer;white-space:nowrap}button.active,button.primary{background:var(--accent);color:#141824;border-color:var(--accent);font-weight:700}button.danger{color:#ff9b9b}button:disabled{opacity:.5}input{width:100%;padding:12px;border:1px solid var(--line);border-radius:9px;background:#111626;color:var(--text);font:inherit;margin:5px 0 12px}label{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.metric{font-size:25px;font-weight:700}.line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.actions{display:flex;gap:6px;flex-wrap:wrap}.drop{display:flex;align-items:center;gap:15px}.drop img{width:86px;border-radius:10px}#message{white-space:pre-wrap;color:#ffd98b}dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:18px;width:min(92vw,460px);padding:20px}dialog::backdrop{background:#0009}\n</style></head><body><main><header><div class=\"logo\">★</div><div><h1>Roma12 Birthday Club</h1><div id=\"role\" class=\"muted\">Подключение к Telegram…</div></div></header><nav id=\"nav\" class=\"nav\"></nav><p id=\"message\" role=\"status\"></p><section id=\"view\"></section></main><dialog id=\"editor\"><form id=\"form\"><h2 id=\"editorTitle\">Запись именинника</h2><label>Имя<input name=\"display_name\" maxlength=\"80\" required></label><label>Telegram-ник (необязательно)<input name=\"username\" placeholder=\"@username\"></label><div class=\"grid\"><label>День<input name=\"day\" type=\"number\" min=\"1\" max=\"31\" required></label><label>Месяц<input name=\"month\" type=\"number\" min=\"1\" max=\"12\" required></label></div><div class=\"actions\"><button type=\"submit\" class=\"primary\">Сохранить</button><button type=\"button\" id=\"cancel\">Отмена</button></div></form></dialog><script>\nconst tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();\nconst view=document.getElementById(\"view\"),msg=document.getElementById(\"message\"),nav=document.getElementById(\"nav\"),editor=document.getElementById(\"editor\"),form=document.getElementById(\"form\");let me,tab=\"profile\",editing=null;\nfunction el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}\nfunction card(title){const n=el(\"div\",undefined,\"card\");if(title)n.append(el(\"h2\",title));view.append(n);return n}\nfunction button(text,fn,cls){const b=el(\"button\",text,cls);b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){msg.textContent=e.message}finally{b.disabled=false}};return b}\nasync function api(path,body){const r=await fetch(\"/mini/\"+path,{method:body?\"POST\":\"GET\",headers:{\"X-Telegram-Init-Data\":tg?.initData||\"\",\"Content-Type\":\"application/json\"},body:body?JSON.stringify(body):undefined,cache:\"no-store\"});const data=await r.json();if(!r.ok)throw Error(data.error||\"Ошибка сервера\");return data}\nconst date=p=>String(p.day).padStart(2,\"0\")+\".\"+String(p.month).padStart(2,\"0\");\nfunction line(parent,a,b){const row=el(\"div\",undefined,\"line\");row.append(el(\"span\",a),el(\"strong\",b));parent.append(row);return row}\nfunction showEditor(row){editing=row;form.reset();for(const k of [\"display_name\",\"username\",\"day\",\"month\"])form.elements[k].value=row?.[k]??\"\";editor.showModal()}\ndocument.getElementById(\"cancel\").onclick=()=>editor.close();\nform.onsubmit=async e=>{e.preventDefault();const submit=form.querySelector(\"[type=submit]\");submit.disabled=true;try{const data=Object.fromEntries(new FormData(form));await api(\"rows\",{...data,action:editing?\"edit\":\"add\",key:editing?.key});editor.close();await render(\"rows\")}catch(e){msg.textContent=e.message;editor.close()}finally{submit.disabled=false}};\nasync function render(next){tab=next;msg.textContent=\"\";view.replaceChildren();for(const b of nav.children)b.classList.toggle(\"active\",b.dataset.tab===tab);\nif(tab===\"profile\"){me=await api(\"me\");const p=me.profile,c=card(\"Мой профиль\");c.append(el(\"h2\",p.name));line(c,\"Telegram\",p.username?\"@\"+p.username:\"Не указан\");line(c,\"ID\",p.id);line(c,\"Дата рождения\",p.birthday?date(p.birthday):\"Не привязана к ID\");if(!p.birthday)c.append(el(\"p\",\"Если дата уже есть в календаре, попроси владельца подтвердить привязку. Для защиты данных записи по одному нику не показываются.\",\"muted\"));const d=card(\"Мои Starr Drop\");if(!p.drops.length)d.append(el(\"p\",\"Пока нет открытых подарков.\",\"muted\"));for(const item of p.drops){const row=el(\"div\",undefined,\"line drop\"),im=el(\"img\");if([\"rare\",\"super_rare\",\"epic\",\"mythic\",\"legendary\"].includes(item.asset))im.src=\"https://raw.githubusercontent.com/WillowRussia/Bbirthday-Bot-Roma12/main/assets/starr_drops/\"+item.asset+\".png\";im.alt=item.rarity;const t=el(\"div\");t.append(el(\"strong\",item.title),el(\"p\",item.reward),el(\"small\",item.date,\"muted\"));row.append(im,t);d.append(row)}}\nif(tab===\"calendar\"){const d=await api(\"calendar\"),c=card(\"Календарь\");for(const p of d.birthdays)line(c,p.display_name||\"Участник\",date(p))}\nif(tab===\"stats\"){const d=await api(\"stats\"),c=card(\"Статистика\");for(const [k,v] of [[\"Участников\",d.registered],[\"Поздравительных дней\",d.runs],[\"Поздравлено\",d.people]])line(c,k,String(v))}\nif(tab===\"rows\"){const d=await api(\"rows\"),c=card(\"Таблица именинников\");c.append(button(\"+ Добавить\",()=>showEditor(null),\"primary\"));const search=el(\"input\");search.placeholder=\"Поиск имени или ника\";c.append(search);const list=el(\"div\");c.append(list);function draw(){list.replaceChildren();for(const p of d.rows.filter(p=>[p.display_name,p.username,p.key].join(\" \").toLowerCase().includes(search.value.toLowerCase()))){const row=el(\"div\",undefined,\"line\"),info=el(\"div\"),actions=el(\"div\",undefined,\"actions\");info.append(el(\"strong\",(p.display_name||p.username||\"Без имени\")+\" • \"+date(p)),el(\"div\",(p.username||\"Без ника\")+(p.deleted?\" • удалён\":\"\"),\"muted\"));actions.append(button(p.deleted?\"Восстановить\":\"Изменить\",()=>showEditor(p)));if(!p.deleted)actions.append(button(\"Удалить\",async()=>{if(confirm(\"Удалить запись?\")){await api(\"rows\",{action:\"delete\",key:p.key});await render(\"rows\")}},\"danger\"));row.append(info,actions);list.append(row)}}search.oninput=draw;draw()}\nif(tab===\"access\"){const d=await api(\"access\"),c=card(\"Управление доступом\");c.append(el(\"p\",\"Пользователь должен сначала открыть приложение. Только владелец может выдавать и отзывать доступ.\",\"muted\"));for(const p of d.users){const row=el(\"div\",undefined,\"line\"),info=el(\"div\");info.append(el(\"strong\",p.display_name),el(\"div\",(p.username?\"@\"+p.username+\" • \":\"\")+p.user_id,\"muted\"));row.append(info);if(p.owner)row.append(el(\"strong\",\"Владелец\"));else row.append(button(p.admin?\"Отозвать\":\"Назначить админом\",async()=>{if(confirm(\"Изменить права пользователя?\")){await api(\"access\",{user_id:p.user_id,grant:!p.admin});await render(\"access\")}},p.admin?\"danger\":\"primary\"));c.append(row)}}\nif(tab===\"audit\"){const d=await api(\"audit\"),c=card(\"Журнал изменений веб-панели\");for(const p of d.rows)line(c,p.action+\" • \"+p.target,p.created_at+\" / \"+p.actor)}\n}\nasync function init(){if(!tg?.initData)throw Error(\"Открой приложение через кнопку бота в Telegram.\");me=await api(\"me\");document.getElementById(\"role\").textContent={owner:\"Владелец\",admin:\"Администратор\",member:\"Участник\"}[me.role];const tabs=[[\"profile\",\"Профиль\"],[\"calendar\",\"Календарь\"],[\"stats\",\"Статистика\"]];if(me.role!==\"member\")tabs.push([\"rows\",\"Именинники\"],[\"audit\",\"Журнал\"]);if(me.role===\"owner\")tabs.push([\"access\",\"Доступ\"]);for(const [key,title] of tabs){const b=button(title,()=>render(key));b.dataset.tab=key;nav.append(b)}await render(\"profile\")}init().catch(e=>msg.textContent=e.message);\n</script></body></html>";
