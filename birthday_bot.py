@@ -33,12 +33,26 @@ def mark_as_sent(date_str, used=None):
     temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     temp.replace(FLAG_FILE)
 
+def cloud_api(path, payload=None):
+    url = os.environ.get('BIRTHDAY_API_URL', '').rstrip('/')
+    secret = os.environ.get('BIRTHDAY_API_SECRET', '')
+    if not url or not secret:
+        return None
+    if not url.startswith('https://'):
+        raise ValueError('Cloudflare URL must use HTTPS')
+    response = requests.request('GET' if payload is None else 'POST', url + path,
+                                headers={'Authorization': 'Bearer ' + secret}, json=payload, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
 def get_today_birthdays():
     now = datetime.now(pytz.timezone('Asia/Tashkent'))
     date_str = now.strftime('%Y-%m-%d')
     if is_already_sent(date_str):
         return None, None
-    data = json.loads((ROOT / 'birthdays.json').read_text(encoding='utf-8'))
+    data = cloud_api('/api/birthdays')
+    if data is None:
+        data = json.loads((ROOT / 'birthdays.json').read_text(encoding='utf-8'))
     return [p for p in data['birthdays'] if p['day'] == now.day and p['month'] == now.month], date_str
 
 def format_mention(person):
@@ -96,6 +110,7 @@ def send_telegram_message(birthdays_list, date_str):
         # The greeting must not be repeated if an optional attachment fails.
         mark_as_sent(date_str, used)
         print('✅ Поздравление отправлено')
+        optional('Статистика Cloudflare', lambda: cloud_api('/api/congratulations', {'date': date_str, 'people': len(birthdays_list)}))
         def send_video():
             candidates = sorted((ROOT / 'videos').glob('*.mp4'))
             original = ROOT / 'birthday.mp4'
@@ -108,7 +123,7 @@ def send_telegram_message(birthdays_list, date_str):
         optional('Видео', send_video)
         # Import artwork only after sending the original greeting and video.
         try:
-            from birthday_media import artwork, virtual_drop
+            from birthday_media import artwork, virtual_drop, drop_art
         except ImportError:
             print('⚠️ Pillow или модуль оформления недоступны')
             return
@@ -121,7 +136,14 @@ def send_telegram_message(birthdays_list, date_str):
             def send_drop():
                 rarity, reward = virtual_drop()
                 text = f'⭐ Праздничный Starr Drop для {format_mention(person)}!\n\n{rarity}: {reward}\n\nВиртуальный шуточный подарок, не игровой предмет.'
-                telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': text})
+                try:
+                    import io
+                    with drop_art(rarity) as art, io.BytesIO() as image:
+                        art.save(image, format='PNG')
+                        image.seek(0)
+                        telegram(session, token, 'sendPhoto', data={'chat_id': chat_id, 'caption': text}, files={'photo': ('starr_drop.png', image, 'image/png')})
+                except FileNotFoundError:
+                    telegram(session, token, 'sendMessage', json={'chat_id': chat_id, 'text': text})
             optional('Starr Drop', send_drop)
 
 if __name__ == '__main__':
