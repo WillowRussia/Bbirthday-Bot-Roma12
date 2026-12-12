@@ -84,7 +84,25 @@ def send_telegram_message(birthdays_list, date_str):
         response = get_session().post(url, json=payload, timeout=10)
         if response.status_code == 200:
             print("✅ Сообщение отправлено!")
-            mark_as_sent(date_str) # Ставим метку только после успеха
+            mark_as_sent(date_str) # Не повторяем уже отправленное поздравление
+            video_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'birthday.mp4')
+            if not os.path.isfile(video_path):
+                print("⚠️ Файл birthday.mp4 отсутствует")
+                return
+            try:
+                with open(video_path, 'rb') as video:
+                    video_response = get_session().post(
+                        f"https://api.telegram.org/bot{bot_token}/sendVideo",
+                        data={'chat_id': chat_id, 'supports_streaming': 'true'},
+                        files={'video': ('birthday.mp4', video, 'video/mp4')},
+                        timeout=(10, 90)
+                    )
+                if video_response.ok and video_response.json().get('ok'):
+                    print("✅ Видео отправлено!")
+                else:
+                    print(f"❌ Ошибка отправки видео: {video_response.status_code}")
+            except (OSError, requests.RequestException, ValueError):
+                print("❌ Не удалось отправить видео")
         else:
             print(f"❌ Ошибка Telegram API: {response.status_code}")
     except Exception as e:
