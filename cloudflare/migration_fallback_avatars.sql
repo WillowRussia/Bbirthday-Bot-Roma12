@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS birthday_fallback_avatars (person_key TEXT PRIMARY KEY, jpeg_base64 TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
